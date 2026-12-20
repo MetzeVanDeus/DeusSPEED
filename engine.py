@@ -3,6 +3,8 @@
 import copy
 import logging
 import math
+import sys
+from contextlib import nullcontext
 
 import torch
 
@@ -136,15 +138,20 @@ class Run:
             return warn(
                 self.p, "protected blocks cover this stack, disabling feature reuse"
             )
+        # MOSS records a separate allocation scope per block. Our anchor,
+        # residual and replay output outlive that scope. Keep only those
+        # allocations outside recording, never the original block or its inputs.
+        prefetch = sys.modules.get("comfy.model_prefetch")
+        pause = getattr(prefetch, "pause_malloc_graph", nullcontext)
         replacements = {}
         for i in range(start, end):
-            replacements[kind, i] = self.block(i, start, end, keys)
+            replacements[kind, i] = self.block(i, start, end, keys, pause)
         opts["patches_replace"] = {
             **opts.get("patches_replace", {}),
             "dit": replacements,
         }
 
-    def block(self, i, start, end, keys):
+    def block(self, i, start, end, keys, pause):
         def replace(args, extra):
             o = args["transformer_options"]
             # Negative and positive can be batched together or evaluated separately.
@@ -156,15 +163,18 @@ class Run:
             if i == start:
                 self.reuse = self.hit and key in self.cache
                 if not self.reuse:
-                    self.anchor = {k: args[k].clone() for k in keys}
+                    with pause():
+                        self.anchor = {k: args[k].clone() for k in keys}
             if self.reuse:
                 self.block_skips += 1
                 if i == start:
-                    return {k: args[k] + self.cache[key][k] for k in keys}
+                    with pause():
+                        return {k: args[k] + self.cache[key][k] for k in keys}
                 return {k: args[k] for k in keys}
             result = extra["original_block"](args)
             if i == end - 1:
-                self.cache[key] = {k: result[k] - self.anchor[k] for k in keys}
+                with pause():
+                    self.cache[key] = {k: result[k] - self.anchor[k] for k in keys}
                 self.anchor = None
             return result
 

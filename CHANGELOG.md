@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 · AIMDO compatibility
+
+- Fixed an `aimdo memory compile error` during MOSS generation with feature reuse. Only the feature anchor, cached difference and replay output allocate outside ComfyUI's per-block memory recording. The original transformer blocks still run under the compiler.
+- No changes to presets, workflow sockets, sampling schedules or dependencies. Older ComfyUI builds without allocation recording keep their previous behavior.
+
 ## 0.2.0 · public beta
 
 - Basic automatically routes a compatible partial MOSS Image sample to a guidance cutoff. The selected profile still controls text-to-image generation. Use one patched MODEL for both stages.

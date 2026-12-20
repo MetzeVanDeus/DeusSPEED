@@ -4,7 +4,9 @@
 
 **Faster image generation, refinement and diffusion upscaling through one MODEL connection.**
 
-[Install 0.2.0](https://github.com/MetzeVanDeus/DeusSPEED/releases/tag/v0.2.0) · [Workflows](example_workflows/) · [Benchmarks and gallery](docs/BENCHMARKS.md) · [Changes](CHANGELOG.md)
+[Releases](https://github.com/MetzeVanDeus/DeusSPEED/releases) · [Workflows](example_workflows/) · [Benchmarks and gallery](docs/BENCHMARKS.md) · [Changes](CHANGELOG.md)
+
+**0.2.1** fixes an AIMDO memory compiler failure during MOSS feature reuse. Keep dynamic VRAM enabled and restart ComfyUI after updating. Existing workflows need no changes.
 
 **Public beta · GPU tested on MOSS-Image SFT.** Start with **Balanced → auto → preset**. Connect the MODEL output to KSampler, Ultimate SD Upscale or both. Keep your prompt and latent wiring. The node clones the incoming model and decides how to accelerate each sampling call independently.
 

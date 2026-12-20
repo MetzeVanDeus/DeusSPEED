@@ -4,6 +4,8 @@ import importlib.util
 import json
 import sys
 import unittest
+from contextlib import contextmanager
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,6 +20,54 @@ sp = sys.modules[spec.name + ".spectral"]
 
 
 class Core(unittest.TestCase):
+    def test_feature_lifetimes_with_memory_compiler(self):
+        events = []
+
+        @contextmanager
+        def pause():
+            events.append("pause")
+            try:
+                yield
+            finally:
+                events.append("resume")
+
+        class Feature:
+            shape, dtype, device = (1,), torch.float32, "cpu"
+
+            def clone(self):
+                events.append("anchor")
+                return self
+
+            def __sub__(self, other):
+                events.append("delta")
+                return self
+
+            def __add__(self, other):
+                events.append("replay")
+                return self
+
+        def original(args):
+            events.append("block")
+            return {"img": args["img"]}
+
+        run = pkg.engine.Run(pkg.DEFAULT, 12)
+        opts = {}
+        prefetch = SimpleNamespace(pause_malloc_graph=pause)
+        with patch.dict(sys.modules, {"comfy.model_prefetch": prefetch}):
+            run.patch(SimpleNamespace(layers=range(6)), "moss_image", opts)
+            for hit in (False, True):
+                run.hit = hit
+                for i in (2, 3):
+                    opts["patches_replace"]["dit"]["single_block", i](
+                        {"img": Feature(), "transformer_options": {}},
+                        {"original_block": original},
+                    )
+        self.assertEqual(events, [
+            "pause", "anchor", "resume", "block", "block",
+            "pause", "delta", "resume", "pause", "replay", "resume",
+        ])
+        self.assertEqual(run.block_skips, 2)
+
     def test_presets(self):
         for name, settings in pkg.PRESETS.items():
             self.assertEqual(

@@ -1,6 +1,6 @@
 [project]
 name = "deusspeed"
-version = "0.2.0"
+version = "0.2.1"
 description = "Faster generation, refinement and diffusion upscaling through one MODEL connection. Progressive sampling, guidance cutoff and transformer caching. GPU tested on MOSS-Image SFT. Other adapters are experimental."
 readme = "README.md"
 license = { file = "LICENSE" }
