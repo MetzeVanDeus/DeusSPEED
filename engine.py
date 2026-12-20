@@ -244,12 +244,30 @@ def wrapper(p):
         guider, sigmas, extra, callback, noise, latent, mask, disable = args
         sampler = executor.class_obj
         fn = getattr(sampler, "sampler_function", None)
-        if type(sampler) is not samplers.KSAMPLER or fn not in (
-            sampling.sample_euler,
-            sampling.sample_euler_ancestral,
-            sampling.sample_dpmpp_2m,
+        # Audited one-model-call-per-step solvers can reuse features and CFG
+        # while retaining their own full-resolution integration and RNG.
+        cache_only = fn is not None and any(
+            fn is getattr(sampling, name, None)
+            for name in (
+                "sample_lms",
+                "sample_ipndm",
+                "sample_ipndm_v",
+                "sample_dpmpp_2m_sde",
+                "sample_dpmpp_2m_sde_gpu",
+                "sample_dpmpp_2m_sde_heun",
+                "sample_dpmpp_2m_sde_heun_gpu",
+            )
+        )
+        if type(sampler) is not samplers.KSAMPLER or (
+            not cache_only
+            and fn
+            not in (
+                sampling.sample_euler,
+                sampling.sample_euler_ancestral,
+                sampling.sample_dpmpp_2m,
+            )
         ):
-            return bypass("requires Euler, Euler ancestral or DPM++ 2M")
+            return bypass("unsupported sampler or evaluation order")
         if type(guider) is not samplers.CFGGuider or noise.ndim not in (4, 5):
             return bypass("unsupported guider or latent")
         options = extra["model_options"].copy()
@@ -278,33 +296,60 @@ def wrapper(p):
             and getattr(ms, "noise_scaling", None) is not None
             and getattr(ms.noise_scaling, "__func__", None) is CONST.noise_scaling
         )
+        if cache_only and (not stock_flow or mode != "auto" or sampler.extra_options):
+            return bypass("additional caching adapters require stock MOSS Auto")
+        automatic = mode in ("auto", "refinement")
+        multistep = stock_flow and automatic and fn is sampling.sample_dpmpp_2m
         ancestral = (
-            stock_flow and mode == "auto"
+            stock_flow
+            and automatic
             and fn is sampling.sample_euler_ancestral
             and callable(getattr(sampling, "sample_euler_ancestral_RF", None))
             and callable(getattr(sampling, "default_noise_sampler", None))
         )
-        euler_step = fn is sampling.sample_euler or ancestral
-        ignored = stock_flow and mode == "auto" and euler_step and float(sigmas[0]) == 1.0
+        progressive_solver = fn is sampling.sample_euler or ancestral or multistep
+        single_eval = progressive_solver or cache_only
+        ignored = (
+            stock_flow and mode == "auto" and single_eval and float(sigmas[0]) == 1.0
+        )
         path = route(mode, sigmas, float(ms.sigma_max), None if ignored else latent)
         if path == "encoded-full":
             return bypass(
                 "nonempty full-noise latent, choose refinement explicitly if intended"
             )
+        source_pass = False
         if path == "refinement":
             if (
                 family != "moss_image"
                 or noise.ndim != 4
-                or not euler_step
+                or not single_eval
                 or sampler.extra_options
             ):
-                return bypass("refinement requires MOSS Image and compatible Euler sampling")
+                return bypass(
+                    "refinement requires MOSS Image and a compatible single-evaluation sampler"
+                )
             if not (
                 float(sigmas[-1]) == 0
                 and bool(torch.isfinite(sigmas).all())
                 and bool((sigmas[:-1] > sigmas[1:]).all())
             ):
                 return bypass("requires finite decreasing sigmas ending at zero")
+            source_pass = (
+                p.get("source_progression", False)
+                and p["progressive"]
+                and stock_flow
+                and progressive_solver
+                and p["correction"]
+                and latent is not None
+                and latent.shape == noise.shape
+                and 0.05 <= float(sigmas[0]) < 1.0
+                and steps >= 4
+            )
+            if p.get("source_progression") and not source_pass:
+                warn(
+                    p,
+                    "source progression requires a matching MOSS latent, progressive and correction enabled, a supported solver, at least four steps and starting sigma in [0.05, 1). Keeping full resolution.",
+                )
             limit = guided_steps(steps, p["guided_percent"])
             if (
                 limit >= steps
@@ -318,23 +363,27 @@ def wrapper(p):
                     LOG.info(
                         "DeusSPEED | refinement | native guidance, no eligible skips"
                     )
-                return executor(*args, **kwargs)
+                if not source_pass:
+                    return executor(*args, **kwargs)
+                limit = steps
             effective = dict(
-                p, limit=limit, features=False, progressive=False, cfg_cache=False
+                p, limit=limit, features=False, progressive=source_pass, cfg_cache=False
             )
         else:
             if steps <= p["fresh_start"] + p["fresh_end"]:
                 return bypass("too few steps for this profile")
             if p["architecture"] != "auto":
                 family = p["architecture"]
-            effective = p
+            effective = dict(p, progressive=False) if cache_only else p
+            if cache_only and p["statistics"]:
+                LOG.info("DeusSPEED | %s | full-resolution caching", fn.__name__)
             choice = p.get("generation_guidance", "preset")
             if choice != "preset":
                 if (
                     path == "generation"
                     and family == "moss_image"
                     and noise.ndim == 4
-                    and euler_step
+                    and single_eval
                     and not sampler.extra_options
                     and guider.cfg > 1
                     and guider.conds.get("negative")
@@ -342,13 +391,15 @@ def wrapper(p):
                     and bool((sigmas[:-1] > sigmas[1:]).all())
                 ):
                     if choice == "first_half":
-                        effective = dict(p, limit=(steps + 1) // 2, cfg_cache=False)
+                        effective = dict(
+                            effective, limit=(steps + 1) // 2, cfg_cache=False
+                        )
                     else:
-                        effective = dict(p, limit=(2 * steps + 2) // 3)
+                        effective = dict(effective, limit=(2 * steps + 2) // 3)
                 else:
                     warn(
                         p,
-                        "generation cutoff requires automatic MOSS Euler or Euler ancestral generation with CFG, retaining preset",
+                        "generation cutoff requires supported automatic MOSS generation with CFG, retaining preset",
                     )
         run = Run(effective, steps)
         tr = options["transformer_options"] = options.get(
@@ -374,14 +425,15 @@ def wrapper(p):
             ms = model.model_sampling
             allowed = (
                 family in STACKS
-                and euler_step
+                and progressive_solver
                 and not sampler.extra_options
                 and isinstance(ms, CONST)
-                and abs(float(sigmas[0]) - 1) < 1e-5
+                and (source_pass or abs(float(sigmas[0]) - 1) < 1e-5)
                 and float(sigmas[-1]) == 0
                 and bool((sigmas[:-1] > sigmas[1:]).all())
                 and (
-                    path == "generation"
+                    source_pass
+                    or path == "generation"
                     or latent is None
                     or not bool(torch.count_nonzero(latent))
                 )
@@ -389,12 +441,28 @@ def wrapper(p):
                 and (not packed or noise.size(1) == 128)
             )
             if allowed:
-                grids = layout(noise.shape, steps, p, align)
+                grids = layout(
+                    noise.shape, steps, p, align, sigmas, getattr(ms, "sigmas", None)
+                )
                 if grids[0] != grids[-1]:
+                    if p["statistics"]:
+                        starts = [0] + [
+                            j for j in range(1, steps) if grids[j] != grids[j - 1]
+                        ]
+                        LOG.info(
+                            "DeusSPEED | %s | %s transitions | stage starts (1-based) %s",
+                            fn.__name__,
+                            p.get("transition_basis", "steps"),
+                            [j + 1 for j in starts],
+                        )
                     local = copy.copy(sampler)
                     local.sampler_function = euler(
-                        grids, packed, p["correction"],
+                        grids,
+                        packed,
+                        p["correction"],
                         ancestral=sampling if ancestral else None,
+                        multistep=fn if multistep else None,
+                        source=latent if source_pass else None,
                     )
                     target = local.sample
                 else:
@@ -402,7 +470,7 @@ def wrapper(p):
             else:
                 warn(
                     p,
-                    "progression requires compatible full-denoise flow input and Euler sampling, using full resolution",
+                    "progression requires compatible full-denoise flow input and a progressive solver, using full resolution",
                 )
         result = target(*inner_args)
         if p["statistics"]:

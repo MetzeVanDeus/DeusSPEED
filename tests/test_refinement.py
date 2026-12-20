@@ -17,7 +17,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(list(a["required"]), ["model", *pkg.DEFAULT])
         self.assertEqual(
             list(a["optional"]),
-            ["preset_json", "workflow", "guided_percent", "generation_guidance"],
+            [
+                "preset_json",
+                "workflow",
+                "guided_percent",
+                "generation_guidance",
+                "transition_basis",
+                "source_progression",
+            ],
         )
         self.assertEqual(a["optional"]["workflow"][1]["default"], "legacy")
         self.assertEqual(
@@ -239,6 +246,7 @@ class Tests(unittest.TestCase):
             config["image_model"] = "unknown"
             self.assertIsNone(invoke())
             config["image_model"] = "moss_image"
+
             class Flow:
                 sigma_max = 1.0
 
@@ -253,8 +261,24 @@ class Tests(unittest.TestCase):
             sampler.sampler_function = sm.sample_euler_ancestral
             self.assertIsNone(invoke(start=1.0, latent=latent))
             sm.sample_euler_ancestral_RF = sm.default_noise_sampler = lambda: None
-            self.assertEqual(invoke(choice="first_half", start=1.0, latent=latent).p["limit"], 4)
+            self.assertEqual(
+                invoke(choice="first_half", start=1.0, latent=latent).p["limit"], 4
+            )
             self.assertEqual(invoke(latent=latent).p["limit"], 4)
+            sampler.sampler_function = sm.sample_dpmpp_2m
+            self.assertEqual(invoke(latent=latent).p["limit"], 4)
+            self.assertEqual(
+                invoke(choice="first_half", start=1.0, latent=latent).p["limit"], 4
+            )
+            sm.sample_ipndm = object()
+            sampler.sampler_function = sm.sample_ipndm
+            self.assertFalse(invoke(start=1.0).p["progressive"])
+            self.assertEqual(invoke().p["limit"], 4)
+            self.assertIsNone(invoke(mode="legacy"))
+            sampler.extra_options = {"special": True}
+            self.assertIsNone(invoke(start=1.0))
+            sampler.extra_options = None
+            sampler.sampler_function = sm.sample_euler_ancestral
             g.inner_model.model_sampling.noise_scaling = lambda: None
             self.assertIsNone(invoke(start=1.0, latent=latent))
             sampler.sampler_function = object()

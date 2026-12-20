@@ -1,4 +1,4 @@
-"""Spatial DCT expansion for rectified-flow Euler trajectories."""
+"""Spatial DCT expansion for rectified-flow trajectories."""
 
 import math
 
@@ -8,9 +8,24 @@ from tqdm.auto import trange
 from .settings import schedule
 
 
-def layout(shape, steps, settings, alignment):
+def layout(shape, steps, settings, alignment, sigmas=None, reference=None):
     scales, transitions = schedule(settings)
     starts = [0] + [min(steps - 1, round(x * steps)) for x in transitions]
+    if (
+        steps > 1
+        and settings.get("transition_basis") == "sigma"
+        and reference is not None
+        and sigmas is not None
+    ):
+        # Match the noise levels at the corresponding Simple schedule steps.
+        # Read the schedule once, never synchronize inside the sampling loop.
+        actual = sigmas[:-1].detach().cpu().tolist()
+        table = reference.detach().cpu().tolist()
+        count = sum(v <= actual[0] for v in table)
+        if count:
+            for j in range(1, len(starts)):
+                target = table[count - 1 - int(starts[j] * count / steps)]
+                starts[j] = min(range(1, steps), key=lambda i: abs(actual[i] - target))
     result = []
     for i in range(steps):
         scale = scales[max(j for j, start in enumerate(starts) if i >= start)]
@@ -64,9 +79,13 @@ class Spectrum:
         z = (unpack(x) if self.packed else x).float()
         return self.basis(z.size(-2)) @ z @ self.basis(z.size(-1)).T
 
-    def expand(self, x, hw, sigma):
+    def expand(self, x, hw, sigma, source=None, scale=1):
         h, w = (v * (2 if self.packed else 1) for v in hw)
         bands = self.initial[..., :h, :w] * sigma
+        if source is not None:
+            # Orthonormal DCT signal magnitude scales with sqrt(pixel count).
+            # Apply the pre-transition scale before the common gain correction.
+            bands = bands + source[..., :h, :w] * ((1 - sigma) * scale)
         if x is not None:
             low = self.forward(x)
             bands[..., : low.size(-2), : low.size(-1)] = low
@@ -74,40 +93,88 @@ class Spectrum:
         return pack(y) if self.packed else y
 
 
-def euler(grids, packed, correction, ancestral=None):
+def euler(grids, packed, correction, ancestral=None, multistep=None, source=None):
     def sample(model, x, sigmas, extra_args=None, callback=None, disable=None):
-        spectrum = Spectrum(x, packed)
+        full_area = math.prod(x.shape[-2:])
+        if source is None:
+            spectrum = Spectrum(x, packed)
+            signal = None
+        else:
+            # Comfy already mixed the input, including any model noise scaling.
+            spectrum = Spectrum(
+                (x.float() - (1 - sigmas[0]) * source.float()) / sigmas[0], packed
+            )
+            signal = spectrum.forward(source)
         ones = x.new_ones([x.size(0)])
         dtype = x.dtype
         if ancestral is not None:
             # Draw once per nonterminal step from a single seeded stream.
             # Project the full-size draw onto the active orthonormal DCT grid.
-            draw = ancestral.default_noise_sampler(x, seed=(extra_args or {}).get("seed"))
+            draw = ancestral.default_noise_sampler(
+                x, seed=(extra_args or {}).get("seed")
+            )
             full = tuple(x.shape[-2:])
 
             def noise(a, b):
                 z = draw(a, b)
                 if grids[i] == full:
                     return z
-                return Spectrum(z, packed).expand(None, grids[i], 1).to(dtype)
+                # Reuse this invocation's DCT bases without retaining the draw.
+                h, w = (v * (2 if packed else 1) for v in grids[i])
+                coeff = spectrum.forward(z)[..., :h, :w]
+                y = spectrum.basis(h).T @ coeff @ spectrum.basis(w)
+                return (pack(y) if packed else y).to(dtype)
 
             def report(event):
                 callback(dict(event, i=i, sigma=sigmas[i], sigma_hat=t))
 
+        end = 0
         for i in trange(len(grids), disable=disable):
+            if i < end:
+                continue
             t = sigmas[i]
             if i == 0:
-                x = spectrum.expand(None, grids[i], 1).to(dtype)
+                scale = math.sqrt(math.prod(grids[i]) / full_area)
+                x = spectrum.expand(
+                    None, grids[i], t if signal is not None else 1, signal, scale
+                ).to(dtype)
             elif grids[i] != grids[i - 1]:
                 ratio = math.sqrt(math.prod(grids[i]) / math.prod(grids[i - 1]))
                 gain = ratio / (1 + (ratio - 1) * t) if correction else 1
-                x = (spectrum.expand(x, grids[i], t) * gain).to(dtype)
+                scale = math.sqrt(math.prod(grids[i - 1]) / full_area)
+                x = (spectrum.expand(x, grids[i], t, signal, scale) * gain).to(dtype)
                 t = t * gain
+            if multistep is not None:
+                # Native 2M owns its prediction history for this entire grid.
+                end = i + 1
+                while end < len(grids) and grids[end] == grids[i]:
+                    end += 1
+                stage = sigmas[i : end + 1].clone()
+                stage[0] = t
+
+                def forward(event, offset=i):
+                    index = offset + event["i"]
+                    callback(dict(event, i=index, sigma=sigmas[index]))
+
+                x = multistep(
+                    model,
+                    x,
+                    stage,
+                    extra_args=extra_args,
+                    callback=forward if callback else None,
+                    disable=True,
+                )
+                continue
             if ancestral is not None:
                 # Keep ComfyUI's native rectified-flow renoising and noise_scale.
                 x = ancestral.sample_euler_ancestral_RF(
-                    model, x, torch.stack((t, sigmas[i + 1])), extra_args=extra_args,
-                    callback=report if callback else None, disable=True, noise_sampler=noise,
+                    model,
+                    x,
+                    torch.stack((t, sigmas[i + 1])),
+                    extra_args=extra_args,
+                    callback=report if callback else None,
+                    disable=True,
+                    noise_sampler=noise,
                 )
                 continue
             clean = model(x, t * ones, **(extra_args or {}))

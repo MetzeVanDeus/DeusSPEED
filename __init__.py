@@ -9,6 +9,13 @@ MODES = ["auto", "legacy", "refinement", "native"]
 
 
 GENERATION = ["preset", "first_half", "stop_after_two_thirds"]
+TRANSITIONS = (
+    ["steps", "sigma"],
+    {
+        "default": "steps",
+        "tooltip": "Steps preserves existing schedules. Sigma matches Simple noise levels on other schedules. Recommended for Karras.",
+    },
+)
 GEN_CONTROL = (
     GENERATION,
     {
@@ -44,7 +51,7 @@ class Basic:
     CATEGORY = "DeusSPEED"
     FUNCTION = "apply"
     RETURN_TYPES = ("MODEL",)
-    DESCRIPTION = "Connect before KSampler. Use Euler and a full denoise for progressive resolution."
+    DESCRIPTION = "Connect before KSampler. MOSS Auto supports progressive Euler, Euler ancestral and DPM++ 2M at full denoise."
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -63,6 +70,7 @@ class Basic:
                     },
                 ),
                 "generation_guidance": GEN_CONTROL,
+                "transition_basis": TRANSITIONS,
             },
         }
 
@@ -73,7 +81,10 @@ class Basic:
         enabled=True,
         workflow="auto",
         generation_guidance="preset",
+        transition_basis="steps",
     ):
+        if transition_basis not in TRANSITIONS[0]:
+            raise ValueError("Unknown transition basis")
         if not enabled or workflow == "native":
             return (model,)
         return (
@@ -81,6 +92,7 @@ class Basic:
                 model,
                 {
                     **parse(PRESETS[profile]),
+                    "transition_basis": transition_basis,
                     **policy(workflow, 50, generation_guidance),
                 },
             ),
@@ -151,6 +163,14 @@ class Advanced(Basic):
                     },
                 ),
                 "generation_guidance": GEN_CONTROL,
+                "transition_basis": TRANSITIONS,
+                "source_progression": (
+                    "BOOLEAN",
+                    {
+                        "default": False,
+                        "tooltip": "Experimental MOSS partial denoise. Restore source bands at each expansion. Requires progressive and correction. Can change details.",
+                    },
+                ),
             },
         }
 
@@ -158,15 +178,23 @@ class Advanced(Basic):
         # Policy widgets come after preset_json to keep all old widget positions stable.
         workflow = widgets.pop("workflow", "legacy")
         generation = widgets.pop("generation_guidance", "preset")
+        basis = widgets.pop("transition_basis", "steps")
+        source = widgets.pop("source_progression", False)
         percent = widgets.pop("guided_percent", 50)
         if preset_json.strip() and len(preset_json) <= 4096:
             obj = json.loads(preset_json)
             if isinstance(obj, dict):
                 workflow = obj.pop("workflow", workflow)
                 generation = obj.pop("generation_guidance", generation)
+                basis = obj.pop("transition_basis", basis)
+                source = obj.pop("source_progression", source)
                 percent = obj.pop("guided_percent", percent)
                 preset_json = json.dumps(obj, separators=(",", ":"))
+        if basis not in ("steps", "sigma") or type(source) is not bool:
+            raise ValueError("Invalid transition or source policy")
         settings = {
+            "transition_basis": basis,
+            "source_progression": source,
             **parse(widgets, preset_json),
             **policy(workflow, percent, generation),
         }

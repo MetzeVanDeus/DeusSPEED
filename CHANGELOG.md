@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 · in development
+
+- Add progressive MOSS Auto support for Euler ancestral and DPM++ 2M, including cutoff and refinement.
+- Route stock MOSS sigma-one latents by actual mixing behavior. Keep Legacy available.
+- Append optional sigma-based expansion timing to both nodes and experimental source progression to Advanced.
+- Allow full-resolution MOSS Auto caching on additional single-evaluation solvers.
+
 ## 0.2.1 · AIMDO compatibility
 
 - Fixed an `aimdo memory compile error` during MOSS generation with feature reuse. Only the feature anchor, cached difference and replay output allocate outside ComfyUI's per-block memory recording. The original transformer blocks still run under the compiler.
