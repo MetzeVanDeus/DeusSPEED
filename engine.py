@@ -2,6 +2,7 @@
 
 import copy
 import logging
+import math
 
 import torch
 
@@ -24,6 +25,22 @@ def warn(p, reason):
     LOG.warning("DeusSPEED: %s", reason)
 
 
+def guided_steps(steps, percent):
+    return (steps * percent + 99) // 100
+
+
+def route(mode, sigmas, maximum, latent):
+    if mode != "auto":
+        return mode
+    # The sampler passes a processed tensor, with no EmptyLatentImage provenance.
+    # Partial schedules never need a device-wide scan. Full noise is ambiguous.
+    if float(sigmas[0]) < maximum * (1 - 1e-5):
+        return "refinement"
+    if latent is not None and bool(torch.count_nonzero(latent)):
+        return "encoded-full"
+    return "generation"
+
+
 class Run:
     def __init__(self, p, steps):
         self.p, self.steps = p, steps
@@ -32,6 +49,8 @@ class Run:
         self.cache = {}
         self.cfg_skips = self.block_skips = 0
         self.grids = []
+        self.positive = self.negative = 0
+        self.signature = None
 
     def advance(self, shape):
         self.i += 1
@@ -55,6 +74,38 @@ class Run:
         x, sigma = args["input"], args["sigma"]
         self.advance(x.shape)
         conds = args["conds"]
+        self.positive += 1
+        both = len(conds) == 2 and conds[1] is not None
+        signature = (
+            x.device,
+            x.dtype,
+            tuple(
+                tuple(
+                    c.get("uuid", id(c)) if isinstance(c, dict) else id(c)
+                    for c in branch
+                )
+                if isinstance(branch, (list, tuple))
+                else id(branch)
+                for branch in conds
+            ),
+        )
+        if self.signature != signature:
+            self.delta = None
+            self.cache.clear()
+            self.hit = False
+            self.signature = signature
+        limit = self.p.get("limit")
+        if limit is not None and (self.i >= limit or not self.p["cfg_cache"]):
+            if both and self.i >= limit:
+                self.cfg_skips += 1
+                pos = calc_cond_batch(
+                    args["model"], [conds[0], None], x, sigma, args["model_options"]
+                )[0]
+                return [pos, pos]
+            self.negative += int(both)
+            return calc_cond_batch(
+                args["model"], conds, x, sigma, args["model_options"]
+            )
         use_cfg = self.p["cfg_cache"] and len(conds) == 2 and conds[1] is not None
         skip = (
             use_cfg
@@ -62,6 +113,7 @@ class Run:
             and self.delta is not None
             and (self.local - self.p["fresh_start"] + 1) % self.p["cfg_interval"] != 0
         )
+        self.negative += int(both and not skip)
         selected = [conds[0], None] if skip else conds
         out = calc_cond_batch(args["model"], selected, x, sigma, args["model_options"])
         if use_cfg:
@@ -194,19 +246,88 @@ def wrapper(p):
         if incompatible(guider, options, mask):
             return bypass("complex conditioning or conflicting hooks")
         steps = len(sigmas) - 1
-        if steps <= p["fresh_start"] + p["fresh_end"]:
-            return bypass("too few steps for this profile")
+        if steps < 1:
+            return bypass("empty schedule")
         model = guider.inner_model
         family = getattr(model.model_config, "unet_config", {}).get(
             "image_model", "generic"
         )
-        if p["architecture"] != "auto":
-            family = p["architecture"]
-        run = Run(p, steps)
+        mode = p.get("workflow", "legacy")
+        if mode == "native":
+            return executor(*args, **kwargs)
+        if mode == "auto" and family != "moss_image":
+            if family not in STACKS or not sampler.max_denoise(guider, sigmas):
+                return bypass("automatic refinement is validated only for MOSS Image")
+            mode = "legacy"
+        path = route(mode, sigmas, float(model.model_sampling.sigma_max), latent)
+        if path == "encoded-full":
+            return bypass(
+                "nonempty full-noise latent, choose refinement explicitly if intended"
+            )
+        if path == "refinement":
+            if (
+                family != "moss_image"
+                or noise.ndim != 4
+                or fn is not sampling.sample_euler
+                or sampler.extra_options
+            ):
+                return bypass("refinement requires MOSS Image and plain Euler")
+            if not (
+                float(sigmas[-1]) == 0
+                and bool(torch.isfinite(sigmas).all())
+                and bool((sigmas[:-1] > sigmas[1:]).all())
+            ):
+                return bypass("requires finite decreasing sigmas ending at zero")
+            limit = guided_steps(steps, p["guided_percent"])
+            if (
+                limit >= steps
+                or steps < 2
+                or not math.isfinite(guider.cfg)
+                or guider.cfg <= 1
+                or not guider.conds.get("negative")
+                or not guider.conds.get("positive")
+            ):
+                if p["statistics"]:
+                    LOG.info(
+                        "DeusSPEED | refinement | native guidance, no eligible skips"
+                    )
+                return executor(*args, **kwargs)
+            effective = dict(
+                p, limit=limit, features=False, progressive=False, cfg_cache=False
+            )
+        else:
+            if steps <= p["fresh_start"] + p["fresh_end"]:
+                return bypass("too few steps for this profile")
+            if p["architecture"] != "auto":
+                family = p["architecture"]
+            effective = p
+            choice = p.get("generation_guidance", "preset")
+            if choice != "preset":
+                if (
+                    path == "generation"
+                    and family == "moss_image"
+                    and noise.ndim == 4
+                    and fn is sampling.sample_euler
+                    and not sampler.extra_options
+                    and guider.cfg > 1
+                    and guider.conds.get("negative")
+                    and float(sigmas[-1]) == 0
+                    and bool((sigmas[:-1] > sigmas[1:]).all())
+                ):
+                    if choice == "first_half":
+                        effective = dict(p, limit=(steps + 1) // 2, cfg_cache=False)
+                    else:
+                        effective = dict(p, limit=(2 * steps + 2) // 3)
+                else:
+                    warn(
+                        p,
+                        "generation cutoff requires automatic MOSS Euler generation with CFG, retaining preset",
+                    )
+        run = Run(effective, steps)
         tr = options["transformer_options"] = options.get(
             "transformer_options", {}
         ).copy()
-        if p["features"]:
+        if effective["features"]:
             run.patch(model.diffusion_model, family, tr)
         options[HOOK] = run.calc
         inner_args = (
@@ -220,7 +341,7 @@ def wrapper(p):
             disable,
         )
         target = executor
-        if p["progressive"]:
+        if effective["progressive"]:
             packed = family in ("moss_image", "flux2")
             align = 1 if packed else 2
             ms = model.model_sampling
@@ -232,7 +353,11 @@ def wrapper(p):
                 and abs(float(sigmas[0]) - 1) < 1e-5
                 and float(sigmas[-1]) == 0
                 and bool((sigmas[:-1] > sigmas[1:]).all())
-                and (latent is None or not bool(torch.count_nonzero(latent)))
+                and (
+                    path == "generation"
+                    or latent is None
+                    or not bool(torch.count_nonzero(latent))
+                )
                 and all(n % align == 0 for n in noise.shape[-2:])
                 and (not packed or noise.size(1) == 128)
             )
@@ -252,11 +377,16 @@ def wrapper(p):
         result = target(*inner_args)
         if p["statistics"]:
             LOG.info(
-                "DeusSPEED | %s | grids %s | %d/%d negative passes and %d block calls skipped",
+                "DeusSPEED | %s %s | %s | grids %s | positive %d negative %d skipped %d blocks skipped %d",
                 family,
+                path,
+                "cutoff " + str(effective["limit"])
+                if "limit" in effective
+                else ("cache" if effective["cfg_cache"] else "full"),
                 run.grids,
+                run.positive,
+                run.negative,
                 run.cfg_skips,
-                steps,
                 run.block_skips,
             )
         return result

@@ -5,6 +5,30 @@ import json
 from .engine import wrapper
 from .settings import DEFAULT, FAMILIES, PRESETS, RANGES, parse
 
+MODES = ["auto", "legacy", "refinement", "native"]
+
+
+GENERATION = ["preset", "first_half", "stop_after_two_thirds"]
+GEN_CONTROL = (
+    GENERATION,
+    {
+        "default": "preset",
+        "tooltip": "Optional MOSS auto mode only. First half uses both branches early. Stop after two thirds retains the preset cache until cutoff.",
+    },
+)
+
+
+def policy(mode, cutoff, generation="preset"):
+    if generation not in GENERATION:
+        raise ValueError("Unknown generation guidance option")
+    if mode not in MODES or type(cutoff) is not int or not 0 <= cutoff <= 100:
+        raise ValueError("Unknown workflow or invalid guided percentage")
+    return {
+        "workflow": mode,
+        "guided_percent": cutoff,
+        "generation_guidance": generation,
+    }
+
 
 def patch(model, settings):
     from comfy.patcher_extension import WrappersMP
@@ -29,11 +53,38 @@ class Basic:
                 "model": ("MODEL",),
                 "profile": (list(PRESETS),),
                 "enabled": ("BOOLEAN", {"default": True}),
-            }
+            },
+            "optional": {
+                "workflow": (
+                    MODES,
+                    {
+                        "default": "auto",
+                        "tooltip": "Auto uses the selected generation preset and a separate guidance cutoff on compatible MOSS redraws. Legacy restores 0.1.1 routing.",
+                    },
+                ),
+                "generation_guidance": GEN_CONTROL,
+            },
         }
 
-    def apply(self, model, profile="Balanced", enabled=True):
-        return (patch(model, parse(PRESETS[profile])) if enabled else model,)
+    def apply(
+        self,
+        model,
+        profile="Balanced",
+        enabled=True,
+        workflow="auto",
+        generation_guidance="preset",
+    ):
+        if not enabled or workflow == "native":
+            return (model,)
+        return (
+            patch(
+                model,
+                {
+                    **parse(PRESETS[profile]),
+                    **policy(workflow, 50, generation_guidance),
+                },
+            ),
+        )
 
 
 TIPS = {
@@ -82,13 +133,46 @@ class Advanced(Basic):
                         "multiline": True,
                         "tooltip": "Optional JSON overrides. Clear to use only the controls.",
                     },
-                )
+                ),
+                "workflow": (
+                    MODES,
+                    {
+                        "default": "legacy",
+                        "tooltip": "Legacy preserves saved Advanced workflows. Auto switches partial MOSS samples to guidance cutoff only.",
+                    },
+                ),
+                "guided_percent": (
+                    "INT",
+                    {
+                        "default": 50,
+                        "min": 0,
+                        "max": 100,
+                        "tooltip": "Percentage of refinement steps with full CFG, rounded up. 100 runs native refinement.",
+                    },
+                ),
+                "generation_guidance": GEN_CONTROL,
             },
         }
 
     def apply(self, model, preset_json="", **widgets):
-        settings = parse(widgets, preset_json)
-        return patch(model, settings), json.dumps(settings, separators=(",", ":"))
+        # Policy widgets come after preset_json to keep all old widget positions stable.
+        workflow = widgets.pop("workflow", "legacy")
+        generation = widgets.pop("generation_guidance", "preset")
+        percent = widgets.pop("guided_percent", 50)
+        if preset_json.strip() and len(preset_json) <= 4096:
+            obj = json.loads(preset_json)
+            if isinstance(obj, dict):
+                workflow = obj.pop("workflow", workflow)
+                generation = obj.pop("generation_guidance", generation)
+                percent = obj.pop("guided_percent", percent)
+                preset_json = json.dumps(obj, separators=(",", ":"))
+        settings = {
+            **parse(widgets, preset_json),
+            **policy(workflow, percent, generation),
+        }
+        return (model if workflow == "native" else patch(model, settings)), json.dumps(
+            settings, separators=(",", ":")
+        )
 
 
 NODE_CLASS_MAPPINGS = {"DeusSPEED": Basic, "DeusSPEEDAdvanced": Advanced}

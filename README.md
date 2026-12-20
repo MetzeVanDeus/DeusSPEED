@@ -2,7 +2,11 @@
 
 ![DeusSPEED wordmark beside a running fox in orange, ivory and violet brushstrokes](assets/banner.png)
 
-**Three ways to speed up a diffusion workflow. One MODEL connection.**
+**One MODEL connection for generation and refinement.** · [Local development preview](CHANGELOG.md)
+
+Connect the patched model to KSampler and to Ultimate SD Upscale. Generation uses the chosen profile. On a supported partial MOSS Image redraw, Auto keeps the original resolution and every positive step, then stops running the negative branch halfway through. No training, new weights or extra conditioning inputs.
+
+[Combined example](example_workflows/MOSS-Generate-and-Upscale.json) · [Compatibility and migration](#refinement-and-migration)
 
 Start with **Balanced**. If you want to tune the trade-off yourself, **DeusSPEED Advanced** exposes the resolution schedule, guidance refresh and transformer cache independently. Both nodes take a MODEL and return a patched clone. Your original model stays available for side-by-side comparisons.
 
@@ -10,7 +14,30 @@ Start with **Balanced**. If you want to tune the trade-off yourself, **DeusSPEED
 
 *Native MOSS-Image SFT, Euler, simple schedule, 30 steps, CFG 5, fixed noise and conditioning. Top left is the unmodified sampler. Look at the size of the fox and count the lemons. Even with the same seed, the approximation can change a composition.*
 
+## Refinement and migration
+
+Use **Basic → auto** with a MOSS Image flow model, plain Euler, ordinary positive and negative conditioning, CFG above 1 and a partial decreasing schedule ending at zero. Start with eight steps, 0.30 denoise and CFG 5. Steps 1–4 use both predictions. Steps 5–8 use positive only. The sampler still performs eight updates. This changes the image and weakens late negative constraints. Review small text, faces, patterns and exclusions. Use native sampling when a constraint is critical.
+
+The same rule applies independently to each supported sampler call, including encoded img2img, a second latent pass and sequential tiles. The node sees the schedule and latent, not the name of the caller. There is no cross-tile cache. No source correction is applied.
+
+| Workflow | Behavior |
+|---|---|
+| auto | Default on Basic. Full-noise empty input uses the generation profile. A partial MOSS Image schedule uses guidance cutoff. A full-noise nonempty MOSS latent passes through. |
+| legacy | Default on Advanced. Keeps the earlier profile logic, including its fallback to full-resolution caching when progressive sampling is unavailable. Select this on Basic to recover previous routing. |
+| refinement | Explicitly request cutoff on compatible MOSS Euler samples, including an ambiguous full-noise input. Full noise can itself discard the source. |
+| native | Return the incoming model unchanged, including any patches already upstream. |
+
+**Generation guidance** is an opt-in experiment under auto, for plain Euler full-noise empty MOSS Image inputs. Leave it on preset to keep existing generation behavior. Try first_half with Balanced to evaluate both branches for the first half, then positive only. This overrides the guidance cache, keeping the profile's resolution and feature policy. The stop_after_two_thirds option uses the preset's guidance policy up to that point and drops the negative afterward. For 30 steps the cutoffs are 15 and 20 respectively. These options can change composition and lettering, even with the same seed. They do not change guided_percent for refinement.
+
+**Advanced** appends workflow, guided_percent and generation_guidance after preset_json. Existing widget indices and generation presets are preserved. Choose auto or refinement to use the percentage. It rounds up to a whole number of guided updates. At 0 the sampler uses only the positive prediction, at 100 refinement stays native. At CFG 1, with no negative conditioning, or on one-step refinement, leave sampling alone. In refinement the guided percentage takes precedence over generation cache, resolution and protection widgets. JSON keys override widgets.
+
+Automatic refinement is limited to the tested MOSS family. Use legacy only if you understand the earlier experimental adapters. Masks passed to the sampler, regional conditioning, references, controls, custom guidance and conflicting wrappers can trigger fallback. Plain USDU can composite tiles outside the sampler. Inpaint workflows may pass an actual sampler mask and are outside this support. Set fallback to error for strict compatibility checks. Statistics count branch requests and skipped blocks, not physical GPU launches when branches batch together.
+
+The combined graph needs [Ultimate SD Upscale](https://github.com/ssitu/ComfyUI_UltimateSDUpscale) and an upscaler already installed. Select local diffusion, text encoder, VAE and upscale filenames. The sample starts at 512 square and shares one MODEL across generation and a 2× redraw. No checkpoints are bundled. For development installs keep just one DeusSPEED copy in custom_nodes and restart ComfyUI after switching versions.
+
 ## How much faster?
+
+The figures below describe the **0.1.1 generation benchmark only**. They do not predict redraw speed.
 
 On one 1024 × 1024 MOSS-Image SFT INT8 ConvRot scene, **Balanced cut sampling time by 59%**. All profiles used 30 Euler steps, the simple schedule and CFG 5. These figures are the ratio of mean sampling times over two warmed passes in reverse order. They exclude loading, text encoding and VAE decoding.
 
