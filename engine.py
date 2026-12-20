@@ -269,7 +269,24 @@ def wrapper(p):
             if family not in STACKS or not sampler.max_denoise(guider, sigmas):
                 return bypass("automatic refinement is validated only for MOSS Image")
             mode = "legacy"
-        path = route(mode, sigmas, float(model.model_sampling.sigma_max), latent)
+        ms = model.model_sampling
+        # Stock MOSS flow assigns the latent exactly zero weight at sigma 1.
+        # Preserve the supplied tensor for ComfyUI and downstream processing.
+        stock_flow = (
+            family == "moss_image"
+            and isinstance(ms, CONST)
+            and getattr(ms, "noise_scaling", None) is not None
+            and getattr(ms.noise_scaling, "__func__", None) is CONST.noise_scaling
+        )
+        ancestral = (
+            stock_flow and mode == "auto"
+            and fn is sampling.sample_euler_ancestral
+            and callable(getattr(sampling, "sample_euler_ancestral_RF", None))
+            and callable(getattr(sampling, "default_noise_sampler", None))
+        )
+        euler_step = fn is sampling.sample_euler or ancestral
+        ignored = stock_flow and mode == "auto" and euler_step and float(sigmas[0]) == 1.0
+        path = route(mode, sigmas, float(ms.sigma_max), None if ignored else latent)
         if path == "encoded-full":
             return bypass(
                 "nonempty full-noise latent, choose refinement explicitly if intended"
@@ -278,10 +295,10 @@ def wrapper(p):
             if (
                 family != "moss_image"
                 or noise.ndim != 4
-                or fn is not sampling.sample_euler
+                or not euler_step
                 or sampler.extra_options
             ):
-                return bypass("refinement requires MOSS Image and plain Euler")
+                return bypass("refinement requires MOSS Image and compatible Euler sampling")
             if not (
                 float(sigmas[-1]) == 0
                 and bool(torch.isfinite(sigmas).all())
@@ -317,7 +334,7 @@ def wrapper(p):
                     path == "generation"
                     and family == "moss_image"
                     and noise.ndim == 4
-                    and fn is sampling.sample_euler
+                    and euler_step
                     and not sampler.extra_options
                     and guider.cfg > 1
                     and guider.conds.get("negative")
@@ -331,7 +348,7 @@ def wrapper(p):
                 else:
                     warn(
                         p,
-                        "generation cutoff requires automatic MOSS Euler generation with CFG, retaining preset",
+                        "generation cutoff requires automatic MOSS Euler or Euler ancestral generation with CFG, retaining preset",
                     )
         run = Run(effective, steps)
         tr = options["transformer_options"] = options.get(
@@ -357,7 +374,7 @@ def wrapper(p):
             ms = model.model_sampling
             allowed = (
                 family in STACKS
-                and fn is sampling.sample_euler
+                and euler_step
                 and not sampler.extra_options
                 and isinstance(ms, CONST)
                 and abs(float(sigmas[0]) - 1) < 1e-5
@@ -375,14 +392,17 @@ def wrapper(p):
                 grids = layout(noise.shape, steps, p, align)
                 if grids[0] != grids[-1]:
                     local = copy.copy(sampler)
-                    local.sampler_function = euler(grids, packed, p["correction"])
+                    local.sampler_function = euler(
+                        grids, packed, p["correction"],
+                        ancestral=sampling if ancestral else None,
+                    )
                     target = local.sample
                 else:
                     warn(p, "latent already at minimum size, using full resolution")
             else:
                 warn(
                     p,
-                    "progression requires compatible empty full-denoise flow latent and plain Euler, using full resolution",
+                    "progression requires compatible full-denoise flow input and Euler sampling, using full resolution",
                 )
         result = target(*inner_args)
         if p["statistics"]:

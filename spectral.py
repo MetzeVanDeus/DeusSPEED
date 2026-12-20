@@ -74,11 +74,26 @@ class Spectrum:
         return pack(y) if self.packed else y
 
 
-def euler(grids, packed, correction):
+def euler(grids, packed, correction, ancestral=None):
     def sample(model, x, sigmas, extra_args=None, callback=None, disable=None):
         spectrum = Spectrum(x, packed)
         ones = x.new_ones([x.size(0)])
         dtype = x.dtype
+        if ancestral is not None:
+            # Draw once per nonterminal step from a single seeded stream.
+            # Project the full-size draw onto the active orthonormal DCT grid.
+            draw = ancestral.default_noise_sampler(x, seed=(extra_args or {}).get("seed"))
+            full = tuple(x.shape[-2:])
+
+            def noise(a, b):
+                z = draw(a, b)
+                if grids[i] == full:
+                    return z
+                return Spectrum(z, packed).expand(None, grids[i], 1).to(dtype)
+
+            def report(event):
+                callback(dict(event, i=i, sigma=sigmas[i], sigma_hat=t))
+
         for i in trange(len(grids), disable=disable):
             t = sigmas[i]
             if i == 0:
@@ -88,6 +103,13 @@ def euler(grids, packed, correction):
                 gain = ratio / (1 + (ratio - 1) * t) if correction else 1
                 x = (spectrum.expand(x, grids[i], t) * gain).to(dtype)
                 t = t * gain
+            if ancestral is not None:
+                # Keep ComfyUI's native rectified-flow renoising and noise_scale.
+                x = ancestral.sample_euler_ancestral_RF(
+                    model, x, torch.stack((t, sigmas[i + 1])), extra_args=extra_args,
+                    callback=report if callback else None, disable=True, noise_sampler=noise,
+                )
+                continue
             clean = model(x, t * ones, **(extra_args or {}))
             if callback:
                 callback(

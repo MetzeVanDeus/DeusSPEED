@@ -203,7 +203,7 @@ class Tests(unittest.TestCase):
         )
         opts = {"model_options": {}}
 
-        def invoke(mode="auto", choice="preset", start=0.7, mask=None):
+        def invoke(mode="auto", choice="preset", start=0.7, mask=None, latent=None):
             params = dict(
                 pkg.DEFAULT,
                 features=False,
@@ -218,7 +218,7 @@ class Tests(unittest.TestCase):
                 opts,
                 None,
                 torch.zeros(1, 128, 4, 4),
-                None,
+                latent,
                 mask,
                 True,
             )
@@ -239,6 +239,24 @@ class Tests(unittest.TestCase):
             config["image_model"] = "unknown"
             self.assertIsNone(invoke())
             config["image_model"] = "moss_image"
+            class Flow:
+                sigma_max = 1.0
+
+                def noise_scaling(self):
+                    pass
+
+            modules["comfy.model_sampling"].CONST = Flow
+            g.inner_model.model_sampling = Flow()
+            latent = torch.ones(1, 128, 4, 4)
+            self.assertIsNotNone(invoke(start=1.0, latent=latent))
+            self.assertIsNone(invoke(start=0.999999, latent=latent))
+            sampler.sampler_function = sm.sample_euler_ancestral
+            self.assertIsNone(invoke(start=1.0, latent=latent))
+            sm.sample_euler_ancestral_RF = sm.default_noise_sampler = lambda: None
+            self.assertEqual(invoke(choice="first_half", start=1.0, latent=latent).p["limit"], 4)
+            self.assertEqual(invoke(latent=latent).p["limit"], 4)
+            g.inner_model.model_sampling.noise_scaling = lambda: None
+            self.assertIsNone(invoke(start=1.0, latent=latent))
             sampler.sampler_function = object()
             self.assertIsNone(invoke())
             self.assertEqual(opts, {"model_options": {}})
