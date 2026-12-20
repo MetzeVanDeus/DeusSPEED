@@ -1,18 +1,58 @@
 # DeusSPEED
 
-![DeusSPEED wordmark beside a running fox in orange, ivory and violet brushstrokes](assets/banner.png)
+![Orange fox and DeusSPEED wordmark](assets/banner.png)
 
-**One MODEL connection for generation and refinement.** · [Local development preview](CHANGELOG.md)
+**Faster image generation, refinement and diffusion upscaling through one MODEL connection.**
 
-Connect the patched model to KSampler and to Ultimate SD Upscale. Generation uses the chosen profile. On a supported partial MOSS Image redraw, Auto keeps the original resolution and every positive step, then stops running the negative branch halfway through. No training, new weights or extra conditioning inputs.
+[Install 0.2.0](https://github.com/MetzeVanDeus/DeusSPEED/releases/tag/v0.2.0) · [Workflows](example_workflows/) · [Benchmarks and gallery](docs/BENCHMARKS.md) · [Changes](CHANGELOG.md)
 
-[Combined example](example_workflows/MOSS-Generate-and-Upscale.json) · [Compatibility and migration](#refinement-and-migration)
+**Public beta · GPU tested on MOSS-Image SFT.** Start with **Balanced → auto → preset**. Connect the MODEL output to KSampler, Ultimate SD Upscale or both. Keep your prompt and latent wiring. The node clones the incoming model and decides how to accelerate each sampling call independently.
 
-Start with **Balanced**. If you want to tune the trade-off yourself, **DeusSPEED Advanced** exposes the resolution schedule, guidance refresh and transformer cache independently. Both nodes take a MODEL and return a patched clone. Your original model stays available for side-by-side comparisons.
+On eight MOSS scenes, Balanced averaged **2.43×** native sampling speed. Choosing `stop_after_two_thirds` raised that to **3.21×**. The fastest setting was **Extreme 67% at 7.26×**. Guidance cutoff can change the composition, even with a fixed seed.
 
-![Four watercolor illustrations from the same starting noise. The fox, fruit, and teapot change as acceleration increases.](assets/comparison.jpg)
+![A watercolor fox and a photographic portrait across native sampling and the four profiles](docs/profiles.jpg)
 
-*Native MOSS-Image SFT, Euler, simple schedule, 30 steps, CFG 5, fixed noise and conditioning. Top left is the unmodified sampler. Look at the size of the fox and count the lemons. Even with the same seed, the approximation can change a composition.*
+## What changed in 0.2.0
+
+- **One model, two paths.** Full generation keeps the existing presets. Compatible partial MOSS Euler passes keep the encoded latent at its original size and drop late negative evaluations. Each tile starts fresh.
+- **Optional generation cutoff.** Stop spending work on negative predictions late in the trajectory. The two options also differ in how they handle early guidance.
+- **Upgrade safely.** Existing Advanced graphs keep legacy routing. Basic defaults to auto. Choose legacy for the old partial-denoise handling.
+
+## Measured generation performance
+
+| Profile | Standard | 67% | 50% |
+|---|---:|---:|---:|
+| Native | 1.00× | — | — |
+| Quality | 1.77× | 2.31× | 2.44× |
+| Balanced | 2.43× | 3.21× | 3.65× |
+| Fast | 3.97× | 5.28× | 5.03× |
+| Extreme | 5.72× | 7.26× | 6.79× |
+
+| Profile | Standard | 67% | 50% |
+|---|---:|---:|---:|
+| Native | 16.39 s | — | — |
+| Quality | 9.27 s | 7.09 s | 6.73 s |
+| Balanced | 6.75 s | 5.11 s | 4.49 s |
+| Fast | 4.13 s | 3.11 s | 3.26 s |
+| Extreme | 2.86 s | 2.26 s | 2.41 s |
+
+Speed is native mean divided by profile mean. Cutoff percentages mark when guidance stops. Standard retains each preset’s original caching. **67%** keeps that cache through step 20. **50%** evaluates both branches on all first 15 steps. All three run 30 positive updates.
+
+MOSS-Image SFT INT8 ConvRot, 1024 × 1024, Euler Simple, CFG 5, full denoise, CUDA Comfy Kitchen. Eight scenes × three warmed repetitions per cell on one RTX 4070 SUPER. Sampling excludes loading, conditioning and VAE decode. [See variability, VRAM, actual work and the prompt set](docs/BENCHMARKS.md). Results depend on the model, workload and backend.
+
+![Same prompts with native and three Balanced policies for typography, clothing and still life](docs/cutoff.jpg)
+
+## Start here
+
+1. Extract the release so that `ComfyUI/custom_nodes/DeusSPEED/__init__.py` exists. Alternatively, use ComfyUI Manager's **Install via Git URL** with `https://github.com/MetzeVanDeus/DeusSPEED.git`, where permitted by your Manager settings.
+2. Restart ComfyUI and search for **DeusSPEED**. It uses the PyTorch and tqdm dependencies already in ComfyUI. No installer, training, weights, external service or separate runtime required.
+3. Insert the node after your model loader and model LoRAs, before **KSampler**. Leave the prompt, latent, VAE and seed connections alone.
+4. For a first test, use an empty latent, **Euler**, **simple**, denoise **1.0**, 30 steps and **Balanced**. Use your checkpoint's usual CFG. Switch `enabled` off to compare with the original.
+5. Check the ComfyUI console for the actual latent grids, skipped negative evaluations and skipped transformer block calls. Node caching can return an existing result if nothing changed. Change the seed between timing runs.
+
+**Example workflows** • [Generation + Ultimate SD Upscale](example_workflows/MOSS-Generate-and-Upscale.json) • [MOSS Basic](example_workflows/MOSS-Basic.json) · [MOSS Advanced](example_workflows/MOSS-Advanced.json)
+
+Open a workflow and select your own MOSS SFT diffusion model, compatible text encoder and Flux 2 VAE in the loaders. See the [MOSS project](https://github.com/OpenMOSS/MOSS-Image/tree/main/comfyui) for native model setup. Examples use Preview Image. The benchmark used fixed prompt embeddings. Frontend QA used cached Qwen4 conditioning and a compatible local VAE. The exact encoder and VAE filenames in the graphs were unavailable during QA. The native encoder in the examples can give different images.
 
 ## Refinement and migration
 
@@ -33,34 +73,12 @@ The same rule applies independently to each supported sampler call, including en
 
 Automatic refinement is limited to the tested MOSS family. Use legacy only if you understand the earlier experimental adapters. Masks passed to the sampler, regional conditioning, references, controls, custom guidance and conflicting wrappers can trigger fallback. Plain USDU can composite tiles outside the sampler. Inpaint workflows may pass an actual sampler mask and are outside this support. Set fallback to error for strict compatibility checks. Statistics count branch requests and skipped blocks, not physical GPU launches when branches batch together.
 
-The combined graph needs [Ultimate SD Upscale](https://github.com/ssitu/ComfyUI_UltimateSDUpscale) and an upscaler already installed. Select local diffusion, text encoder, VAE and upscale filenames. The sample starts at 512 square and shares one MODEL across generation and a 2× redraw. No checkpoints are bundled. For development installs keep just one DeusSPEED copy in custom_nodes and restart ComfyUI after switching versions.
+The combined graph needs [Ultimate SD Upscale](https://github.com/ssitu/ComfyUI_UltimateSDUpscale) and an upscaler already installed. Select local diffusion, text encoder, VAE and upscale filenames. The sample starts at 512 square and shares one MODEL across generation and a 2× redraw. No checkpoints are bundled. For manual installs keep just one DeusSPEED copy in custom_nodes and restart ComfyUI after switching versions.
 
-## How much faster?
 
-The figures below describe the **0.1.1 generation benchmark only**. They do not predict redraw speed.
+**What gets faster?** Ultimate SD Upscale is a [separate extension](https://github.com/ssitu/ComfyUI_UltimateSDUpscale). DeusSPEED accelerates compatible diffusion passes through its MODEL port. The neural upscaler, VAE and stitching retain their original work. In 16 paired 512² redraws the full node averaged **1.40 s → 1.24 s** at eight steps. A four-tile 1024² example ran slightly slower. See the [refinement results](docs/BENCHMARKS.md#refinement) for the 2K and 4K checks.
 
-On one 1024 × 1024 MOSS-Image SFT INT8 ConvRot scene, **Balanced cut sampling time by 59%**. All profiles used 30 Euler steps, the simple schedule and CFG 5. These figures are the ratio of mean sampling times over two warmed passes in reverse order. They exclude loading, text encoding and VAE decoding.
-
-| Profile | Speedup over standard Euler |
-| --- | ---: |
-| Quality | 1.76× |
-| Balanced | 2.42× |
-| Fast | 4.04× |
-| Extreme | 5.76× |
-
-The test used ComfyUI's native sampler with the accelerated Comfy Kitchen backend enabled. The illustration above is from an earlier run of the same scene. One seed cannot establish a quality ranking or predict speedups on other models.
-
-## Start here
-
-1. Extract the release so that `ComfyUI/custom_nodes/DeusSPEED/__init__.py` exists. Alternatively, use ComfyUI Manager's **Install via Git URL** with `https://github.com/MetzeVanDeus/DeusSPEED.git`, where permitted by your Manager settings.
-2. Restart ComfyUI and search for **DeusSPEED**. It uses the PyTorch and tqdm dependencies already in ComfyUI. No installer, training, weights, external service or separate runtime required.
-3. Insert the node after your model loader and model LoRAs, before **KSampler**. Leave the prompt, latent, VAE and seed connections alone.
-4. For a first test, use an empty latent, **Euler**, **simple**, denoise **1.0**, 30 steps and **Balanced**. Use your checkpoint's usual CFG. Switch `enabled` off to compare with the original.
-5. Check the ComfyUI console for the actual latent grids, skipped negative evaluations and skipped transformer block calls. Node caching can return an existing result if nothing changed. Change the seed between timing runs.
-
-**Example workflows** • [MOSS Basic](example_workflows/MOSS-Basic.json) · [MOSS Advanced](example_workflows/MOSS-Advanced.json)
-
-Open a workflow and select your own MOSS SFT diffusion model, compatible text encoder and Flux 2 VAE in the loaders. See the [MOSS project](https://github.com/OpenMOSS/MOSS-Image/tree/main/comfyui) for native model setup. Examples use Preview Image. The comparison above used fixed precomputed prompt embeddings to isolate sampling. The native encoder in the examples can give different images.
+![Matched crops from diffusion upscaling with different evaluation budgets](docs/refinement.jpg)
 
 ## Choose a profile
 
@@ -73,15 +91,25 @@ Open a workflow and select your own MOSS SFT diffusion model, compatible text en
 
 These are starting points. Use Quality for sensitive details and Extreme for initial exploration. For a clean comparison, use the original sampler with the node disabled. No profile changes the requested number of sampler updates. Cached updates use approximate predictions.
 
+### Which setting should I try?
+
+- **Final detail** · Use native for the original trajectory. Quality with standard guidance is my first accelerated choice for faces and fine structures.
+- **Everyday** · Balanced standard preserves existing behavior. Try Balanced with `stop_after_two_thirds` for a faster compromise. `first_half` is faster again, with more risk of changing pose, contrast and layout.
+- **Iteration** · Fast with the later cutoff. In these tests the later cutoff was faster than halfway for both Fast and Extreme.
+- **Maximum speed** · Extreme with the later cutoff. Inspect faces, repeating geometry and texture before keeping a result.
+
+The courier prompt specifies one person. Even native produced several views, and accelerated versions sometimes attached a map to a figure facing away. All the still lifes missed the requested count of three apples. Treat lettering and counts as checks to make on your own images.
+
+
 ## Compatibility
 
 | Model | Status | Feature reuse |
 | --- | --- | --- |
-| Native MOSS-Image SFT | Tested with ComfyUI's Python sampling path | Joint image and text stack |
+| Native MOSS-Image SFT | GPU validated for generation and plain Euler refinement | Joint image and text stack |
 | FLUX.1 and FLUX.2 | Experimental | Single-stream blocks |
 | Qwen-Image | Experimental | Joint image and text updates |
 | Wan 2.1 text-to-video | Experimental | Video stack, spatial expansion only |
-| Other architectures | Best effort | Guidance reuse only with ordinary positive and negative branches |
+| Other architectures | Advanced legacy, best effort | Guidance reuse only with ordinary positive and negative branches |
 
 Use a recent ComfyUI build with sampler wrappers. The tested revision is [3345662](https://github.com/Comfy-Org/ComfyUI/commit/3345662d7ab15b79fad722a618152b8d3d4dc7a7). Older model implementations may lack the necessary block hooks. Only MOSS has been exercised with actual weights. Experimental paths can fail or change output quality.
 
@@ -90,6 +118,16 @@ Use a recent ComfyUI build with sampler wrappers. The tested revision is [334566
 - **Complex workflows** with masks, controls, references, scheduled or regional conditioning, other sampler wrappers or conflicting guidance hooks can bypass acceleration. Avoid stacking with other caches. Unknown custom hooks are not guaranteed to be detected.
 - **Memory** can increase from cached activations and the initial noise spectrum. Turn off feature reuse first if memory is tight. Full-size final steps still need to fit.
 - **Fallback** defaults to warning and disabling unsupported paths. Strict mode raises instead. Runtime errors are surfaced, and failed generations are never silently rerun.
+
+LoRA combinations remain unverified. Keep model LoRAs upstream. Auto bypasses unknown architectures. Only explicit two-branch CFG can benefit from negative skipping. Embedded guidance is not a substitute for a negative prediction.
+
+## Troubleshooting
+
+- **Missing loader values** · Choose installed files in every loader. The example filenames are examples only. The combined graph also requires an installed upscale model.
+- **No speedup** · Check console counters, CFG, sampler, steps and mode. USDU can mute the normal log. An identical queued workflow may return cached images immediately.
+- **Different text or anatomy** · Restore preset guidance, then try Quality. For a critical redraw use 100% guided in Advanced auto or bypass the node entirely.
+- **Controls appear ignored** · Clear preset_json and check that Advanced is set to auto. Keep one installed copy. Native returns the incoming model, including any patches already upstream.
+- **Bug reports** · Include the Comfy revision, backend, sampler settings and a minimal shareable graph. Remove private prompts, absolute paths and keys first.
 
 ## Advanced controls
 

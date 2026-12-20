@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0.dev0 · local preview
+## 0.2.0 · public beta
 
 - Basic automatically routes a compatible partial MOSS Image sample to a guidance cutoff. The selected profile still controls text-to-image generation. Use one patched MODEL for both stages.
 - Advanced adds workflow, guided_percent and generation_guidance **after** the JSON field. Older Advanced graphs retain legacy routing. Basic users who require the prior partial-denoise behavior should select legacy.
@@ -9,7 +9,9 @@
 - Per-call counters distinguish requested positive and negative branches from skipped work. Shape, conditioning, dtype or device changes invalidate reusable state.
 - Added a joint MOSS Image and Ultimate SD Upscale example. No new runtime dependencies.
 
-This preview is for local testing. Existing generation presets are unchanged. No claim of universal acceleration or pixel equivalence across installations.
+- Published [paired timing results](docs/BENCHMARKS.md) for native and twelve generation settings, plus redraw comparisons. Updated examples and upgrade guidance.
+
+Only MOSS-Image SFT was exercised on GPU. Plain Euler required for the new cutoff paths. The other model adapters remain experimental. Cutoff can change composition, lettering and negative prompt adherence. Legacy generation settings are unchanged.
 
 ## 0.1.1
 
