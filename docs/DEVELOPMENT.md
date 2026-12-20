@@ -1,6 +1,6 @@
 # 0.3.0 development notes
 
-This branch is experimental. The latest published fix is 0.2.1. The README performance tables describe 0.2.0 Euler Simple.
+The new solver pairings are experimental. Version 0.3.0 includes the AIMDO fix from 0.2.1. The README performance tables describe 0.2.0 Euler Simple.
 
 ## First milestone
 

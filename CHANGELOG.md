@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 · in development
+## 0.3.0 · Public beta
 
 - Add progressive MOSS Auto support for Euler ancestral and DPM++ 2M, including cutoff and refinement.
 - Route stock MOSS sigma-one latents by actual mixing behavior. Keep Legacy available.

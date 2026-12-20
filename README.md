@@ -6,7 +6,7 @@
 
 [Releases](https://github.com/MetzeVanDeus/DeusSPEED/releases) · [Workflows](example_workflows/) · [Benchmarks and gallery](docs/BENCHMARKS.md) · [Changes](CHANGELOG.md)
 
-**0.3.0 development build** · Try **Balanced → auto → DPM++ 2M → Normal**. Leave **transition_basis** on **auto**. Avoid Karras on this MOSS checkpoint. Even native samples can have severe defects. [Visual checks and release criteria](docs/QUALITY.md). The published tables below cover Euler Simple on 0.2.0. See the [development notes](docs/DEVELOPMENT.md) for preliminary checks.
+**0.3.0 public beta** · Try **Balanced → auto → DPM++ 2M → Normal**. Leave **transition_basis** on **auto**. We saw poor results with Karras on this MOSS setup. Even native samples can have severe defects. [Visual checks and release criteria](docs/QUALITY.md). The published tables below cover Euler Simple on 0.2.0. See the [solver notes](docs/DEVELOPMENT.md) and [DPM++ 2M workflow](example_workflows/MOSS-DPMpp-2M.json).
 
 **0.2.1** fixes an AIMDO memory compiler failure during MOSS feature reuse. Keep dynamic VRAM enabled and restart ComfyUI after updating. Existing workflows need no changes.
 

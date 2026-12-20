@@ -7,7 +7,7 @@ Use Euler with Simple for the established MOSS reference. For the new DPM++ 2M p
 - **Execution checked** means the graph completed with the intended route and counters. A successful queue can still produce an unusable picture.
 - **Visually screened** means a reviewer compared specific matched outputs. Scope is limited to the listed cases.
 - **Quality validated** for a new recommendation requires multiple scenes and seeds, at least one non-square case, and inspection at full size against native. Include faces, hands, lettering, counts, textures and hard edges. Reject systematic blur, grids or new severe failures. Record native failures too. Compare the actual latency with full-resolution caching before recommending progression.
-- Unlisted combinations remain experimental. A result for one scheduler, checkpoint or step count does not transfer to another. No new solver pair has cleared the full quality gate in this development build.
+- Unlisted combinations remain experimental. A result for one scheduler, checkpoint or step count does not transfer to another. No new solver pair has cleared the full quality gate in 0.3.0.
 
 ## Why Auto kept the full grid
 

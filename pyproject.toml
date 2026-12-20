@@ -1,6 +1,6 @@
 [project]
 name = "deusspeed"
-version = "0.3.0.dev0"
+version = "0.3.0"
 description = "Faster generation, refinement and diffusion upscaling through one MODEL connection. Progressive sampling, guidance cutoff and transformer caching. MOSS-Image SFT with Euler Simple is the benchmark reference. Other pairings are experimental."
 readme = "README.md"
 license = { file = "LICENSE" }
