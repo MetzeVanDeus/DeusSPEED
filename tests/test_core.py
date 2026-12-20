@@ -5,9 +5,9 @@ import json
 import sys
 import unittest
 from contextlib import contextmanager
-from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import torch
 

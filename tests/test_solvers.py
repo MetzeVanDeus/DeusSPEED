@@ -11,7 +11,23 @@ class Solvers(unittest.TestCase):
         with patch.object(pkg, "patch", lambda model, settings: settings):
             basic = pkg.Basic().apply(None, transition_basis="sigma")[0]
             self.assertEqual(basic["transition_basis"], "sigma")
-            self.assertEqual(pkg.Basic().apply(None)[0]["transition_basis"], "steps")
+            self.assertEqual(pkg.Basic().apply(None)[0]["transition_basis"], "auto")
+            self.assertEqual(
+                pkg.Basic().apply(None, transition_basis="steps")[0][
+                    "transition_basis"
+                ],
+                "auto",
+            )
+            self.assertEqual(
+                pkg.Advanced().apply(None, workflow="auto")[0]["transition_basis"],
+                "auto",
+            )
+            self.assertEqual(
+                pkg.Advanced().apply(None, transition_basis="steps")[0][
+                    "transition_basis"
+                ],
+                "steps",
+            )
             opts, blob = pkg.Advanced().apply(
                 None, workflow="auto", transition_basis="sigma", source_progression=True
             )
@@ -22,6 +38,51 @@ class Solvers(unittest.TestCase):
                 pkg.Advanced().apply(None, source_progression="false")
             with self.assertRaises(ValueError):
                 pkg.Basic().apply(None, transition_basis="other")
+
+    def test_steep_schedule_guard(self):
+        # MOSS shift 5. Construct the actual Simple and Karras schedules.
+        ts = torch.arange(1, 1001) / 1000
+        table = 5 * ts / (1 + 4 * ts)
+        shape = (1, 128, 64, 96)
+        for steps in (12, 20, 30, 50):
+            simple = torch.tensor(
+                [table[-1 - int(i * 1000 / steps)] for i in range(steps)] + [0.0]
+            )
+            karras = torch.linspace(1.0, table[0] ** (1 / 7), steps) ** 7
+            karras = torch.cat((karras, torch.zeros(1)))
+            for preset in pkg.PRESETS.values():
+                self.assertTrue(
+                    sp.should_keep_full(shape, steps, preset, 1, karras, table)
+                )
+                self.assertFalse(
+                    sp.should_keep_full(shape, steps, preset, 1, simple, table)
+                )
+        self.assertTrue(
+            sp.should_keep_full((1, 128, 16, 16), steps, pkg.DEFAULT, 1, simple, table)
+        )
+        self.assertTrue(sp.should_keep_full(shape, steps, pkg.DEFAULT, 1, simple, None))
+
+    def test_comfy_schedules(self):
+        try:
+            from comfy import model_sampling, samplers
+        except ImportError:
+            self.skipTest("requires ComfyUI")
+        ms = model_sampling.ModelSamplingDiscreteFlow()
+        ms.set_parameters(shift=5.0, multiplier=1.0)
+        for name, guard in [
+            ("simple", False),
+            ("normal", False),
+            ("karras", True),
+            ("exponential", True),
+        ]:
+            sigmas = samplers.calculate_sigmas(ms, name, 30)
+            self.assertEqual(
+                sp.should_keep_full(
+                    (1, 128, 64, 64), 30, pkg.DEFAULT, 1, sigmas, ms.sigmas
+                ),
+                guard,
+                name,
+            )
 
     def test_sigma_mapping(self):
         table = torch.linspace(0.01, 1, 100)

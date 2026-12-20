@@ -4,7 +4,8 @@
 
 - Add progressive MOSS Auto support for Euler ancestral and DPM++ 2M, including cutoff and refinement.
 - Route stock MOSS sigma-one latents by actual mixing behavior. Keep Legacy available.
-- Append optional sigma-based expansion timing to both nodes and experimental source progression to Advanced.
+- Default MOSS Auto generation to a schedule check before changing resolution. Retain full-resolution caching on steep schedules. Advanced can force fixed steps. Both nodes offer sigma matching.
+- Add experimental source progression to Advanced.
 - Allow full-resolution MOSS Auto caching on additional single-evaluation solvers.
 
 ## 0.2.1 · AIMDO compatibility

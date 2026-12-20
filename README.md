@@ -6,11 +6,11 @@
 
 [Releases](https://github.com/MetzeVanDeus/DeusSPEED/releases) · [Workflows](example_workflows/) · [Benchmarks and gallery](docs/BENCHMARKS.md) · [Changes](CHANGELOG.md)
 
-**0.3.0 development build** · Try **Balanced → auto → DPM++ 2M → Normal**. For Karras select **transition_basis → sigma**. The published tables below cover Euler Simple on 0.2.0. See the [development notes](docs/DEVELOPMENT.md) for preliminary checks.
+**0.3.0 development build** · Try **Balanced → auto → DPM++ 2M → Normal**. Leave **transition_basis** on **auto**. Avoid Karras on this MOSS checkpoint. Even native samples can have severe defects. [Visual checks and release criteria](docs/QUALITY.md). The published tables below cover Euler Simple on 0.2.0. See the [development notes](docs/DEVELOPMENT.md) for preliminary checks.
 
 **0.2.1** fixes an AIMDO memory compiler failure during MOSS feature reuse. Keep dynamic VRAM enabled and restart ComfyUI after updating. Existing workflows need no changes.
 
-**Public beta · GPU tested on MOSS-Image SFT.** Start with **Balanced → auto → preset**. Connect the MODEL output to KSampler, Ultimate SD Upscale or both. Keep your prompt and latent wiring. The node clones the incoming model and decides how to accelerate each sampling call independently.
+**Public beta · MOSS-Image SFT.** Start with **Balanced → auto → preset**. Connect the MODEL output to KSampler, Ultimate SD Upscale or both. Keep your prompt and latent wiring. The node clones the incoming model and decides how to accelerate each sampling call independently.
 
 On eight MOSS scenes, Balanced averaged **2.43×** native sampling speed. Choosing `stop_after_two_thirds` raised that to **3.21×**. The fastest setting was **Extreme 67% at 7.26×**. Guidance cutoff can change the composition, even with a fixed seed.
 
@@ -86,7 +86,9 @@ The combined graph needs [Ultimate SD Upscale](https://github.com/ssitu/ComfyUI_
 
 ## Resolution controls
 
-**transition_basis** is available on both nodes. The default **steps** expands at fixed fractions of the requested steps. **sigma** matches the closest noise levels to the Simple schedule transitions. It can move expansion earlier on steep schedules. This costs time but can prevent coarse grids from persisting into fine detail. Check the reported stage starts. Very short schedules can collapse stages.
+**transition_basis** defaults to **auto**. On stock MOSS Auto generation it checks the actual noise schedule before sampling. Steep decay or little opportunity to save spatial work keeps the original sampler at full resolution with your selected caches. Other eligible runs use the existing step fractions. Check the console for the decision. The scheduler itself never changes.
+
+Advanced **steps** forces fixed step fractions where progression is eligible. On Karras this can produce heavy blur and grid patterns. Basic accepts the earlier development value **steps** as an alias for Auto. On either node **sigma** explicitly matches Simple transition noise levels. Stages can collapse on short schedules. Neither manual override is a quality guarantee. Legacy routing and partial redraws have no automatic steep-schedule guard.
 
 **source_progression** is an experimental Advanced setting, off by default. It restores source frequencies as the grid expands during partial denoise. Use Auto or Refinement with progressive and correction enabled, a matching unmasked MOSS latent, at least four steps, starting sigma in [0.05, 1), and Euler, Euler ancestral or DPM++ 2M. Feature caching stays off for refinement. Prefer the standard full-resolution pass for portraits, lettering and tiled work. This option can change detail. Setting guided_percent to 100 only restores guidance while this option is active.
 
@@ -117,7 +119,7 @@ The courier prompt specifies one person. Even native produced several views, and
 
 | Model | Status | Feature reuse |
 | --- | --- | --- |
-| Native MOSS-Image SFT | GPU tested on Euler, Euler ancestral and DPM++ 2M with Auto | Joint image and text stack |
+| Native MOSS-Image SFT | Euler Simple is the release baseline. [Experimental solver and scheduler pairs](docs/QUALITY.md) | Joint image and text stack |
 | FLUX.1 and FLUX.2 | Experimental | Single-stream blocks |
 | Qwen-Image | Experimental | Joint image and text updates |
 | Wan 2.1 text-to-video | Experimental | Video stack, spatial expansion only |

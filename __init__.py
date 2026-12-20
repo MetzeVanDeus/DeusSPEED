@@ -10,10 +10,10 @@ MODES = ["auto", "legacy", "refinement", "native"]
 
 GENERATION = ["preset", "first_half", "stop_after_two_thirds"]
 TRANSITIONS = (
-    ["steps", "sigma"],
+    ["auto", "steps", "sigma"],
     {
-        "default": "steps",
-        "tooltip": "Steps preserves existing schedules. Sigma matches Simple noise levels on other schedules. Recommended for Karras.",
+        "default": "auto",
+        "tooltip": "Auto keeps full resolution on steep MOSS schedules. Basic treats steps as Auto for compatibility. Advanced can force fixed steps. Sigma forces noise matching on both nodes.",
     },
 )
 GEN_CONTROL = (
@@ -81,7 +81,7 @@ class Basic:
         enabled=True,
         workflow="auto",
         generation_guidance="preset",
-        transition_basis="steps",
+        transition_basis="auto",
     ):
         if transition_basis not in TRANSITIONS[0]:
             raise ValueError("Unknown transition basis")
@@ -92,7 +92,11 @@ class Basic:
                 model,
                 {
                     **parse(PRESETS[profile]),
-                    "transition_basis": transition_basis,
+                    # Keep old Basic widget values loadable. Only Advanced can
+                    # force fixed timing through the steep-schedule guard.
+                    "transition_basis": "auto"
+                    if transition_basis == "steps"
+                    else transition_basis,
                     **policy(workflow, 50, generation_guidance),
                 },
             ),
@@ -178,7 +182,7 @@ class Advanced(Basic):
         # Policy widgets come after preset_json to keep all old widget positions stable.
         workflow = widgets.pop("workflow", "legacy")
         generation = widgets.pop("generation_guidance", "preset")
-        basis = widgets.pop("transition_basis", "steps")
+        basis = widgets.pop("transition_basis", "auto")
         source = widgets.pop("source_progression", False)
         percent = widgets.pop("guided_percent", 50)
         if preset_json.strip() and len(preset_json) <= 4096:
@@ -190,7 +194,7 @@ class Advanced(Basic):
                 source = obj.pop("source_progression", source)
                 percent = obj.pop("guided_percent", percent)
                 preset_json = json.dumps(obj, separators=(",", ":"))
-        if basis not in ("steps", "sigma") or type(source) is not bool:
+        if basis not in TRANSITIONS[0] or type(source) is not bool:
             raise ValueError("Invalid transition or source policy")
         settings = {
             "transition_basis": basis,

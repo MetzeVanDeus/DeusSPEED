@@ -8,7 +8,7 @@ from contextlib import nullcontext
 
 import torch
 
-from .spectral import euler, layout
+from .spectral import euler, layout, should_keep_full
 
 LOG = logging.getLogger("DeusSPEED")
 HOOK = "sampler_calc_cond_batch_function"
@@ -440,7 +440,21 @@ def wrapper(p):
                 and all(n % align == 0 for n in noise.shape[-2:])
                 and (not packed or noise.size(1) == 128)
             )
-            if allowed:
+            guard = (
+                allowed
+                and stock_flow
+                and path == "generation"
+                and p.get("transition_basis", "auto") == "auto"
+                and should_keep_full(
+                    noise.shape, steps, p, align, sigmas, getattr(ms, "sigmas", None)
+                )
+            )
+            if guard:
+                if p["statistics"]:
+                    LOG.info(
+                        "DeusSPEED | Auto kept full resolution (early noise decay or little spatial saving)"
+                    )
+            elif allowed:
                 grids = layout(
                     noise.shape, steps, p, align, sigmas, getattr(ms, "sigmas", None)
                 )

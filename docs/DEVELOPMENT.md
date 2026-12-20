@@ -25,7 +25,9 @@ ComfyUI 0.49.0, AIMDO 0.6.2 enabled, MOSS SFT INT8 ConvRot, cached fox condition
 The accelerated and native ancestral images retained the fox, two lemons and blue teapot with visibly different framing. This single prompt does not establish quality parity or representative performance. Before release, evaluate other scenes, scheduler shapes, non-square inputs and multistep solvers separately. The optional ComfyUI test checks native full-grid RF parity within roundoff, seeded replay, step indices and resolution changes.
 
 
-## DPM++ 2M and scheduler checks
+## DPM++ 2M and scheduler checks before automatic routing
+
+These timings include deliberately forced settings. See [the subsequent visual review](QUALITY.md) before choosing a scheduler.
 
 Same local MOSS fixture and settings as above. Wall seconds include the ComfyUI queue request through availability of the decoded preview. These are exploratory single jobs per cell with 150 ms polling, different cache states and no text encoder load. The first Balanced call after starting the server took 12.20 s on Advanced and 11.64 s on Basic. Do not compare these numbers to sampling-only release tables.
 

@@ -8,6 +8,31 @@ from tqdm.auto import trange
 from .settings import schedule
 
 
+def should_keep_full(shape, steps, settings, alignment, sigmas, reference):
+    """Conservative MOSS guard. Compare schedule timing, not scheduler names."""
+    if steps < 2 or reference is None or reference.numel() < 2:
+        return True
+    matched = layout(
+        shape,
+        steps,
+        dict(settings, transition_basis="sigma"),
+        alignment,
+        sigmas,
+        reference,
+    )
+    nominal = layout(shape, steps, settings, alignment)
+    # If the corresponding noise level arrives in less than half the
+    # intended interval, fixed steps would keep a coarse grid far too long.
+    for i in range(1, steps):
+        if nominal[i] != nominal[i - 1] and math.prod(
+            matched[(i - 1) // 2]
+        ) >= math.prod(nominal[i]):
+            return True
+    # Estimate spatial work only, without claiming a wall-clock speedup.
+    area = math.prod(shape[-2:])
+    return sum(area - math.prod(g) for g in matched) < 0.10 * steps * area
+
+
 def layout(shape, steps, settings, alignment, sigmas=None, reference=None):
     scales, transitions = schedule(settings)
     starts = [0] + [min(steps - 1, round(x * steps)) for x in transitions]

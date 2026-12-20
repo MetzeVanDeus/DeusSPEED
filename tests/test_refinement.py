@@ -210,11 +210,14 @@ class Tests(unittest.TestCase):
         )
         opts = {"model_options": {}}
 
-        def invoke(mode="auto", choice="preset", start=0.7, mask=None, latent=None):
+        def invoke(
+            mode="auto", choice="preset", start=0.7, mask=None, latent=None, basis=None
+        ):
             params = dict(
                 pkg.DEFAULT,
                 features=False,
-                progressive=False,
+                progressive=basis is not None,
+                transition_basis=basis,
                 statistics=False,
                 **pkg.policy(mode, 50, choice),
             )
@@ -224,7 +227,7 @@ class Tests(unittest.TestCase):
                 torch.linspace(start, 0, 9),
                 opts,
                 None,
-                torch.zeros(1, 128, 4, 4),
+                torch.zeros(1, 128, 64, 64) if basis else torch.zeros(1, 128, 4, 4),
                 latent,
                 mask,
                 True,
@@ -255,6 +258,16 @@ class Tests(unittest.TestCase):
 
             modules["comfy.model_sampling"].CONST = Flow
             g.inner_model.model_sampling = Flow()
+            # Steep relative to the model table. Auto must keep the native
+            # integrator and CFG hook. An explicit override still progresses.
+            g.inner_model.model_sampling.sigmas = torch.linspace(0.9, 1, 100)
+            sampler.sample = lambda *a: "progressive"
+            for solver in (sm.sample_euler, sm.sample_dpmpp_2m):
+                sampler.sampler_function = solver
+                self.assertTrue(invoke(start=1.0, basis="auto").p["cfg_cache"])
+                self.assertEqual(invoke(start=1.0, basis="steps"), "progressive")
+                self.assertEqual(invoke(start=1.0, basis="sigma"), "progressive")
+            sampler.sampler_function = sm.sample_euler
             latent = torch.ones(1, 128, 4, 4)
             self.assertIsNotNone(invoke(start=1.0, latent=latent))
             self.assertIsNone(invoke(start=0.999999, latent=latent))
